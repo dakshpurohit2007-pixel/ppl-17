@@ -19,7 +19,7 @@ import { useTournament } from '../../context/TournamentContext';
 import { useLiveAuctionData } from '../../hooks/useLiveAuctionData';
 import { AUCTION_SLIDES } from '../../lib/constants';
 import { supabase } from '../../lib/supabase';
-import { formatINR } from '../../lib/formatters';
+import { calculateTeamBidMetrics, formatINR } from '../../lib/formatters';
 import { playBidSound, playSoldHammerSound, playUnsoldSound } from '../../lib/sound';
 
 export default function AdminAuctionStudioPage() {
@@ -123,8 +123,47 @@ export default function AdminAuctionStudioPage() {
     refresh();
   }
 
+  const minSquadSize =
+    Number(settings.min_squad_size) > 0
+      ? Number(settings.min_squad_size)
+      : Number(auction?.min_squad_size) || 11;
+  const maxSquadSize =
+    Number(settings.max_squad_size) > 0
+      ? Number(settings.max_squad_size)
+      : Number(auction?.max_squad_size) || 15;
+  const minBasePrice =
+    Number(settings.default_base_price) > 0
+      ? Number(settings.default_base_price)
+      : Number(auction?.default_base_price) || 2000;
+
+  const nextBidAmount =
+    currentAuctionPlayer && currentAuctionPlayer.current_bid > 0
+      ? Number(currentAuctionPlayer.current_bid) + Number(auction?.bid_increment || 0)
+      : Number(currentAuctionPlayer?.base_price || 0);
+
   async function handleQuickBid(teamId) {
     if (!auction) return;
+    const team = teams.find((t) => t.id === teamId);
+    if (team) {
+      const count = teamSquads.filter((s) => s.team_id === tIdOrTeam(team.id)).length;
+      const metrics = calculateTeamBidMetrics({
+        remainingPurse: team.remaining_purse,
+        squadCount: count,
+        minSquadSize,
+        maxSquadSize,
+        minBasePrice,
+      });
+      if (metrics.isSquadFull) {
+        setError(`${team.name} has reached Maximum Squad Size (${maxSquadSize}) — Squad Full.`);
+        return;
+      }
+      if (nextBidAmount > metrics.maxBid) {
+        setError(
+          `Blocked: Next bid (${formatINR(nextBidAmount)}) exceeds ${team.name}'s Max Bid (${formatINR(metrics.maxBid)}).`
+        );
+        return;
+      }
+    }
     setError('');
     setBusy(true);
     try {
@@ -141,6 +180,10 @@ export default function AdminAuctionStudioPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function tIdOrTeam(id) {
+    return id;
   }
 
   async function handleSold() {
@@ -378,33 +421,84 @@ export default function AdminAuctionStudioPage() {
 
               {/* Quick Team Bid Pad */}
               <div className="rounded-2xl bg-[#111827] border border-white/10 p-4 space-y-2.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
-                  <Gavel className="h-3.5 w-3.5 text-[#D4AF37]" /> Quick Bid Console
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-gray-300 flex items-center gap-1.5">
+                    <Gavel className="h-3.5 w-3.5 text-[#D4AF37]" /> Quick Bid Console
+                  </div>
+                  {currentAuctionPlayer && (
+                    <span className="text-[11px] font-mono text-[#22C55E]">
+                      Next: {formatINR(nextBidAmount, true)}
+                    </span>
+                  )}
                 </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                   {teams.map((t) => {
                     const isLeading = currentAuctionPlayer?.highest_bidder_team_id === t.id;
+                    const squadCount = teamSquads.filter((s) => s.team_id === t.id).length;
+                    const metrics = calculateTeamBidMetrics({
+                      remainingPurse: t.remaining_purse,
+                      squadCount,
+                      minSquadSize,
+                      maxSquadSize,
+                      minBasePrice,
+                    });
+                    const exceedsMaxBid =
+                      Boolean(currentAuctionPlayer) &&
+                      currentAuctionPlayer.status === 'bidding' &&
+                      nextBidAmount > metrics.maxBid;
+                    const disabled =
+                      busy ||
+                      auction?.status !== 'live' ||
+                      currentAuctionPlayer?.status !== 'bidding' ||
+                      isLeading ||
+                      metrics.isSquadFull ||
+                      exceedsMaxBid;
+
                     return (
                       <button
                         key={t.id}
                         type="button"
-                        disabled={
-                          busy ||
-                          auction?.status !== 'live' ||
-                          currentAuctionPlayer?.status !== 'bidding' ||
-                          isLeading
-                        }
+                        disabled={disabled}
                         onClick={() => handleQuickBid(t.id)}
-                        className={`w-full px-3 py-2.5 rounded-xl border text-xs flex items-center justify-between transition ${
+                        className={`w-full px-3 py-2.5 rounded-xl border text-xs flex flex-col gap-1.5 text-left transition ${
                           isLeading
                             ? 'bg-[#22C55E]/15 border-[#22C55E] text-white'
-                            : 'bg-[#080B14] border-white/10 hover:border-[#D4AF37] text-white disabled:opacity-40'
+                            : metrics.isSquadFull || exceedsMaxBid
+                            ? 'bg-[#080B14]/70 border-red-500/30 text-gray-400 opacity-70 cursor-not-allowed'
+                            : 'bg-[#080B14] border-white/10 hover:border-[#D4AF37] text-white disabled:opacity-45'
                         }`}
                       >
-                        <span className="font-semibold truncate">{t.name}</span>
-                        <span className="text-[#22C55E] font-mono">
-                          {formatINR(t.remaining_purse, true)}
-                        </span>
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className="font-semibold truncate">{t.short_name} • {t.name}</span>
+                          {isLeading ? (
+                            <span className="px-2 py-0.5 rounded bg-[#22C55E]/20 text-[#22C55E] text-[10px] font-bold uppercase shrink-0">
+                              Leading
+                            </span>
+                          ) : metrics.isSquadFull ? (
+                            <span className="px-2 py-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 text-[10px] font-bold uppercase shrink-0">
+                              Squad Full
+                            </span>
+                          ) : exceedsMaxBid ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold uppercase shrink-0">
+                              Exceeds Max Bid
+                            </span>
+                          ) : (
+                            <span className="text-[#22C55E] font-mono shrink-0">
+                              Purse: {formatINR(t.remaining_purse, true)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-gray-400 w-full">
+                          <span>
+                            Max Bid:{' '}
+                            <strong className={metrics.isSquadFull ? 'text-red-400' : 'text-[#F3D778]'}>
+                              {formatINR(metrics.maxBid, true)}
+                            </strong>
+                          </span>
+                          <span>
+                            Slots Left: <strong className="text-white">{metrics.slotsLeft}</strong> ({metrics.squadCount}/{metrics.maxSquadSize})
+                          </span>
+                        </div>
                       </button>
                     );
                   })}

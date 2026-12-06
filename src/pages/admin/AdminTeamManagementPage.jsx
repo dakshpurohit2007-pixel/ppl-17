@@ -5,7 +5,7 @@ import LoadingScreen from '../../components/common/LoadingScreen';
 import Modal from '../../components/common/Modal';
 import { useTournament } from '../../context/TournamentContext';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
-import { formatINR, getRoleCounts } from '../../lib/formatters';
+import { calculateTeamBidMetrics, formatINR, getRoleCounts } from '../../lib/formatters';
 
 export default function AdminTeamManagementPage() {
   const { settings } = useTournament();
@@ -158,6 +158,15 @@ export default function AdminTeamManagementPage() {
 
   const viewSquad = viewTeam ? squads.filter((s) => s.team_id === viewTeam.id) : [];
   const viewRoles = getRoleCounts(viewSquad);
+  const viewMetrics = viewTeam
+    ? calculateTeamBidMetrics({
+        remainingPurse: viewTeam.remaining_purse,
+        squadCount: viewSquad.length,
+        minSquadSize: settings.min_squad_size,
+        maxSquadSize: settings.max_squad_size,
+        minBasePrice: settings.default_base_price,
+      })
+    : null;
 
   return (
     <AdminLayout
@@ -197,6 +206,13 @@ export default function AdminTeamManagementPage() {
               const teamSquad = squads.filter((s) => s.team_id === team.id);
               const roles = getRoleCounts(teamSquad);
               const spent = Number(team.initial_budget) - Number(team.remaining_purse);
+              const metrics = calculateTeamBidMetrics({
+                remainingPurse: team.remaining_purse,
+                squadCount: teamSquad.length,
+                minSquadSize: settings.min_squad_size,
+                maxSquadSize: settings.max_squad_size,
+                minBasePrice: settings.default_base_price,
+              });
 
               return (
                 <div
@@ -256,6 +272,24 @@ export default function AdminTeamManagementPage() {
                     <div><span className="text-gray-500">Captain:</span> <span className="text-white">{team.captain_name}</span></div>
                     <div><span className="text-gray-500">Budget:</span> <span className="text-white">{formatINR(team.initial_budget, true)}</span></div>
                     <div><span className="text-gray-500">Purse Left:</span> <span className="text-[#22C55E] font-bold">{formatINR(team.remaining_purse, true)}</span></div>
+                    <div>
+                      <span className="text-gray-500">Max Bid:</span>{' '}
+                      <span className={metrics.isSquadFull ? 'text-red-400 font-bold' : 'text-[#F3D778] font-bold'}>
+                        {formatINR(metrics.maxBid, true)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Slots Left:</span>{' '}
+                      {metrics.isSquadFull ? (
+                        <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 font-bold text-[10px] uppercase">
+                          Squad Full
+                        </span>
+                      ) : (
+                        <span className="text-white font-semibold">
+                          {metrics.slotsLeft} ({metrics.squadCount}/{metrics.maxSquadSize})
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-5 gap-1.5 text-center text-[11px]">
@@ -417,7 +451,7 @@ export default function AdminTeamManagementPage() {
       >
         {viewTeam && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
               <div className="rounded-xl bg-[#080B14] p-3 border border-white/10">
                 <span className="text-gray-400 block">Initial Budget</span>
                 <span className="font-bold text-white">{formatINR(viewTeam.initial_budget)}</span>
@@ -427,10 +461,20 @@ export default function AdminTeamManagementPage() {
                 <span className="font-bold text-[#22C55E]">{formatINR(viewTeam.remaining_purse)}</span>
               </div>
               <div className="rounded-xl bg-[#080B14] p-3 border border-white/10">
-                <span className="text-gray-400 block">Players Bought</span>
-                <span className="font-bold text-white">{viewSquad.length}</span>
+                <span className="text-gray-400 block">Max Bid Limit</span>
+                <span className={viewMetrics?.isSquadFull ? 'font-bold text-red-400' : 'font-bold text-[#F3D778]'}>
+                  {formatINR(viewMetrics?.maxBid || 0)}
+                </span>
               </div>
               <div className="rounded-xl bg-[#080B14] p-3 border border-white/10">
+                <span className="text-gray-400 block">Slots Left</span>
+                <span className="font-bold text-white">
+                  {viewMetrics?.isSquadFull
+                    ? 'Squad Full'
+                    : `${viewMetrics?.slotsLeft} left (${viewSquad.length}/${viewMetrics?.maxSquadSize})`}
+                </span>
+              </div>
+              <div className="rounded-xl bg-[#080B14] p-3 border border-white/10 sm:col-span-2">
                 <span className="text-gray-400 block">Role Split</span>
                 <span className="font-bold text-[#F3D778]">
                   {viewRoles.Batsman}B / {viewRoles.Bowler}Bw / {viewRoles['All-rounder']}AR / {viewRoles.Wicketkeeper}WK

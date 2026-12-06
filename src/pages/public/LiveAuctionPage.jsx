@@ -4,9 +4,11 @@ import PublicLayout from '../../components/layout/PublicLayout';
 import LoadingScreen from '../../components/common/LoadingScreen';
 import StatusBadge from '../../components/common/StatusBadge';
 import { useLiveAuctionData } from '../../hooks/useLiveAuctionData';
-import { calculateAge, formatDateTime, formatINR } from '../../lib/formatters';
+import { useTournament } from '../../context/TournamentContext';
+import { calculateAge, calculateTeamBidMetrics, formatDateTime, formatINR } from '../../lib/formatters';
 
 export default function LiveAuctionPage() {
+  const { settings } = useTournament();
   const { auction, currentAuctionPlayer, teams, bids, teamSquads, secondsLeft, loading } =
     useLiveAuctionData();
 
@@ -195,6 +197,13 @@ export default function LiveAuctionPage() {
             {teams.map((t) => {
               const count = teamSquads.filter((s) => s.team_id === t.id).length;
               const isLeading = highestTeam?.id === t.id;
+              const metrics = calculateTeamBidMetrics({
+                remainingPurse: t.remaining_purse,
+                squadCount: count,
+                minSquadSize: settings.min_squad_size,
+                maxSquadSize: settings.max_squad_size,
+                minBasePrice: settings.default_base_price,
+              });
               return (
                 <div
                   key={t.id}
@@ -214,12 +223,24 @@ export default function LiveAuctionPage() {
                     )}
                     <div className="min-w-0">
                       <div className="font-heading font-bold text-white truncate">{t.name}</div>
-                      <div className="text-xs text-gray-400">{count} players bought</div>
+                      <div className="text-xs text-gray-400">
+                        {metrics.isSquadFull
+                          ? 'Squad Full'
+                          : `${metrics.slotsLeft} slots left (${count}/${metrics.maxSquadSize})`}
+                      </div>
                     </div>
                   </div>
-                  <div className="mt-3 pt-3 border-t border-white/10 flex justify-between text-xs">
-                    <span className="text-gray-400">Purse Left</span>
-                    <span className="font-bold text-[#22C55E]">{formatINR(t.remaining_purse, true)}</span>
+                  <div className="mt-3 pt-3 border-t border-white/10 space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-gray-400">Purse Left</span>
+                      <span className="font-bold text-[#22C55E]">{formatINR(t.remaining_purse, true)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-400">Max Bid</span>
+                      <span className={metrics.isSquadFull ? 'font-bold text-red-400' : 'font-bold text-[#F3D778]'}>
+                        {formatINR(metrics.maxBid, true)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );

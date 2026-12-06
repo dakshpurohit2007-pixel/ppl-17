@@ -16,10 +16,10 @@ const DEFAULT_SETTINGS = {
   auction_date: new Date(Date.now() + 14 * 86400000).toISOString(),
   auction_venue: 'Grand Pavilion Convention Arena',
   initial_team_budget: 10000000,
-  default_base_price: 50000,
+  default_base_price: 2000,
   default_bid_increment: 25000,
   min_squad_size: 11,
-  max_squad_size: 18,
+  max_squad_size: 15,
   auction_timer_seconds: 30,
   contact_email: 'support@pplauction.in',
   contact_phone: '+91 98765 43210',
@@ -58,7 +58,16 @@ export function TournamentProvider({ children }) {
 
       if (settingsRes.error) throw settingsRes.error;
       if (settingsRes.data) {
-        setSettings({ ...DEFAULT_SETTINGS, ...settingsRes.data });
+        const merged = { ...DEFAULT_SETTINGS, ...settingsRes.data };
+        merged.min_squad_size =
+          Number(settingsRes.data.min_squad_size) > 0 ? Number(settingsRes.data.min_squad_size) : 11;
+        merged.max_squad_size =
+          Number(settingsRes.data.max_squad_size) > 0 ? Number(settingsRes.data.max_squad_size) : 15;
+        merged.default_base_price =
+          Number(settingsRes.data.default_base_price) > 0
+            ? Number(settingsRes.data.default_base_price)
+            : 2000;
+        setSettings(merged);
       }
       if (!statsRes.error && statsRes.data) {
         setStats({ ...DEFAULT_STATS, ...statsRes.data });

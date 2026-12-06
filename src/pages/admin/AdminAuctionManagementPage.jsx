@@ -3,10 +3,12 @@ import { Play, Pause, Square, Save, Plus, Trash2, AlertCircle, CheckCircle2 } fr
 import AdminLayout from '../../components/layout/AdminLayout';
 import LoadingScreen from '../../components/common/LoadingScreen';
 import StatusBadge from '../../components/common/StatusBadge';
+import { useTournament } from '../../context/TournamentContext';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { formatDateTime } from '../../lib/formatters';
 
 export default function AdminAuctionManagementPage() {
+  const { refreshTournamentData } = useTournament();
   const [auction, setAuction] = useState(null);
   const [schedule, setSchedule] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -43,20 +45,39 @@ export default function AdminAuctionManagementPage() {
     e.preventDefault();
     setMsg('');
     setError('');
+    const minSquad = Number(auction.min_squad_size) || 11;
+    const maxSquad = Number(auction.max_squad_size) || 15;
+    const basePrice = Number(auction.default_base_price) || 2000;
+
     const { error: upErr } = await supabase
       .from('auctions')
       .update({
         title: auction.title,
         season: auction.season,
-        default_base_price: Number(auction.default_base_price),
+        default_base_price: basePrice,
         bid_increment: Number(auction.bid_increment),
         timer_seconds: Number(auction.timer_seconds),
-        min_squad_size: Number(auction.min_squad_size),
-        max_squad_size: Number(auction.max_squad_size),
+        min_squad_size: minSquad,
+        max_squad_size: maxSquad,
       })
       .eq('id', auction.id);
-    if (upErr) setError(upErr.message);
-    else setMsg('Auction rules updated successfully.');
+    if (upErr) {
+      setError(upErr.message);
+      return;
+    }
+
+    await supabase
+      .from('tournament_settings')
+      .update({
+        min_squad_size: minSquad,
+        max_squad_size: maxSquad,
+        default_base_price: basePrice,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', 1);
+
+    await refreshTournamentData();
+    setMsg('Auction rules updated and synced successfully.');
   }
 
   async function setAuctionStatus(newStatus) {

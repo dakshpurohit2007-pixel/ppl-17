@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Camera, CheckCircle2, AlertCircle, Loader2, ShieldAlert } from 'lucide-react';
+import { Camera, CheckCircle2, AlertCircle, Loader2, ShieldAlert, Calendar } from 'lucide-react';
 import PublicLayout from '../../components/layout/PublicLayout';
+import CountdownTimer from '../../components/common/CountdownTimer';
 import PaymentSection from '../../components/registration/PaymentSection';
 import { useTournament } from '../../context/TournamentContext';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
@@ -12,7 +13,7 @@ import {
   MAX_IMAGE_SIZE_BYTES,
   PLAYING_ROLES,
 } from '../../lib/constants';
-import { formatINR } from '../../lib/formatters';
+import { formatDateTime, formatINR } from '../../lib/formatters';
 
 export default function RegisterPage() {
   const { settings } = useTournament();
@@ -159,6 +160,21 @@ export default function RegisterPage() {
             Complete all mandatory fields and submit your {formatINR(settings.registration_fee)}{' '}
             registration fee payment screenshot to enter the verification queue.
           </p>
+        </div>
+
+        {/* Live Auction Date & Countdown Banner */}
+        <div className="rounded-2xl bg-[#111827] border border-[#D4AF37]/35 p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-gold">
+          <div className="text-center md:text-left space-y-1">
+            <div className="text-[11px] font-bold uppercase tracking-widest text-[#D4AF37] flex items-center justify-center md:justify-start gap-1.5">
+              <Calendar className="h-3.5 w-3.5" />
+              Scheduled Mega Auction
+            </div>
+            <div className="font-heading text-lg sm:text-xl font-bold text-white">
+              {formatDateTime(settings.auction_date)}
+            </div>
+            <div className="text-xs text-gray-400">{settings.auction_venue}</div>
+          </div>
+          <CountdownTimer targetDate={settings.auction_date} compact />
         </div>
 
         {!settings.registration_open ? (

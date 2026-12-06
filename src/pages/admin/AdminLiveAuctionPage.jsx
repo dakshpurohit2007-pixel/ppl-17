@@ -14,11 +14,13 @@ import AdminLayout from '../../components/layout/AdminLayout';
 import LoadingScreen from '../../components/common/LoadingScreen';
 import StatusBadge from '../../components/common/StatusBadge';
 import { useLiveAuctionData } from '../../hooks/useLiveAuctionData';
+import { useTournament } from '../../context/TournamentContext';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
-import { formatINR, calculateAge } from '../../lib/formatters';
+import { calculateTeamBidMetrics, formatINR, calculateAge } from '../../lib/formatters';
 import { playBidSound, playSoldHammerSound, playUnsoldSound } from '../../lib/sound';
 
 export default function AdminLiveAuctionPage() {
+  const { settings } = useTournament();
   const {
     auction,
     currentAuctionPlayer,
@@ -100,8 +102,43 @@ export default function AdminLiveAuctionPage() {
     else refresh();
   }
 
+  const minSquadSize =
+    Number(settings.min_squad_size) > 0
+      ? Number(settings.min_squad_size)
+      : Number(auction?.min_squad_size) || 11;
+  const maxSquadSize =
+    Number(settings.max_squad_size) > 0
+      ? Number(settings.max_squad_size)
+      : Number(auction?.max_squad_size) || 15;
+  const minBasePrice =
+    Number(settings.default_base_price) > 0
+      ? Number(settings.default_base_price)
+      : Number(auction?.default_base_price) || 2000;
+
   async function handlePlaceBid(teamId, amountOverride = null) {
     if (!auction) return;
+    const team = teams.find((t) => t.id === teamId);
+    const targetBid = amountOverride ? Number(amountOverride) : nextBidAmount;
+    if (team) {
+      const count = teamSquads.filter((s) => s.team_id === team.id).length;
+      const metrics = calculateTeamBidMetrics({
+        remainingPurse: team.remaining_purse,
+        squadCount: count,
+        minSquadSize,
+        maxSquadSize,
+        minBasePrice,
+      });
+      if (metrics.isSquadFull) {
+        setError(`${team.name} has reached Maximum Squad Size (${maxSquadSize}) — Squad Full.`);
+        return;
+      }
+      if (targetBid > metrics.maxBid) {
+        setError(
+          `Blocked: Bid (${formatINR(targetBid)}) exceeds ${team.name}'s Max Bid (${formatINR(metrics.maxBid)}).`
+        );
+        return;
+      }
+    }
     setError('');
     setBusy(true);
     try {
@@ -374,17 +411,26 @@ export default function AdminLiveAuctionPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {teams.map((t) => {
                   const targetBid = customBidAmount ? Number(customBidAmount) : nextBidAmount;
-                  const canAfford = Number(t.remaining_purse) >= targetBid;
                   const isLeading = currentAuctionPlayer?.highest_bidder_team_id === t.id;
                   const count = teamSquads.filter((s) => s.team_id === t.id).length;
-                  const squadFull = count >= (auction?.max_squad_size || 18);
+                  const metrics = calculateTeamBidMetrics({
+                    remainingPurse: t.remaining_purse,
+                    squadCount: count,
+                    minSquadSize,
+                    maxSquadSize,
+                    minBasePrice,
+                  });
+                  const exceedsMaxBid =
+                    Boolean(currentAuctionPlayer) &&
+                    currentAuctionPlayer.status === 'bidding' &&
+                    targetBid > metrics.maxBid;
                   const disabled =
                     busy ||
                     auction?.status !== 'live' ||
                     currentAuctionPlayer?.status !== 'bidding' ||
                     isLeading ||
-                    !canAfford ||
-                    squadFull;
+                    metrics.isSquadFull ||
+                    exceedsMaxBid;
 
                   return (
                     <button
@@ -392,25 +438,47 @@ export default function AdminLiveAuctionPage() {
                       type="button"
                       disabled={disabled}
                       onClick={() => handlePlaceBid(t.id, customBidAmount || null)}
-                      className={`text-left p-4 rounded-xl border transition flex items-center justify-between ${
+                      className={`text-left p-4 rounded-xl border transition flex items-center justify-between gap-3 ${
                         isLeading
                           ? 'bg-[#22C55E]/15 border-[#22C55E] text-white'
+                          : metrics.isSquadFull || exceedsMaxBid
+                          ? 'bg-[#080B14]/60 border-red-500/30 text-gray-400 opacity-70 cursor-not-allowed'
                           : disabled
                           ? 'bg-[#080B14]/60 border-white/5 text-gray-500 opacity-50 cursor-not-allowed'
                           : 'bg-[#080B14] border-white/15 hover:border-[#D4AF37] text-white'
                       }`}
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-0.5">
                         <div className="font-heading font-bold text-base truncate">
                           {t.short_name} • {t.name}
                         </div>
                         <div className="text-[11px] text-gray-400">
-                          Purse: {formatINR(t.remaining_purse, true)} • Squad {count}/{auction?.max_squad_size}
+                          Purse: {formatINR(t.remaining_purse, true)} • Slots Left: {metrics.slotsLeft} ({count}/{maxSquadSize})
+                        </div>
+                        <div className="text-[11px]">
+                          Max Bid:{' '}
+                          <span className={metrics.isSquadFull ? 'text-red-400 font-bold' : 'text-[#F3D778] font-bold'}>
+                            {formatINR(metrics.maxBid, true)}
+                          </span>
                         </div>
                       </div>
-                      <span className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#080B14] font-bold text-xs shrink-0">
-                        {isLeading ? 'LEADING' : `Bid ${formatINR(targetBid, true)}`}
-                      </span>
+                      {isLeading ? (
+                        <span className="px-3 py-1.5 rounded-lg bg-[#22C55E] text-[#080B14] font-bold text-xs shrink-0">
+                          LEADING
+                        </span>
+                      ) : metrics.isSquadFull ? (
+                        <span className="px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/40 text-red-300 font-bold text-[11px] uppercase shrink-0">
+                          Squad Full
+                        </span>
+                      ) : exceedsMaxBid ? (
+                        <span className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold text-[11px] uppercase shrink-0">
+                          Exceeds Max Bid
+                        </span>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#080B14] font-bold text-xs shrink-0">
+                          Bid {formatINR(targetBid, true)}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

@@ -1,20 +1,39 @@
 import { useEffect, useState } from 'react';
-import { Save, Upload, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Save, Upload, AlertCircle, CheckCircle2, Calendar, Users } from 'lucide-react';
 import AdminLayout from '../../components/layout/AdminLayout';
 import { useTournament } from '../../context/TournamentContext';
 import { supabase } from '../../lib/supabase';
+import {
+  formatDateTime,
+  isoToIstDateTimeLocal,
+  istDateTimeLocalToIso,
+} from '../../lib/formatters';
 
 export default function AdminSettingsPage() {
   const { settings, refreshTournamentData } = useTournament();
-  const [form, setForm] = useState(settings);
+  const [form, setForm] = useState({
+    ...settings,
+    auction_date_ist: isoToIstDateTimeLocal(settings.auction_date),
+    min_squad_size: settings.min_squad_size ?? 11,
+    max_squad_size: settings.max_squad_size ?? 15,
+    default_base_price: settings.default_base_price ?? 2000,
+  });
   const [qrFile, setQrFile] = useState(null);
   const [logoFile, setLogoFile] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [savingDate, setSavingDate] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setForm(settings);
+    setForm({
+      ...settings,
+      auction_date_ist: isoToIstDateTimeLocal(settings.auction_date),
+      min_squad_size: Number(settings.min_squad_size) > 0 ? Number(settings.min_squad_size) : 11,
+      max_squad_size: Number(settings.max_squad_size) > 0 ? Number(settings.max_squad_size) : 15,
+      default_base_price:
+        Number(settings.default_base_price) > 0 ? Number(settings.default_base_price) : 2000,
+    });
   }, [settings]);
 
   async function uploadAsset(file, folder) {
@@ -27,12 +46,55 @@ export default function AdminSettingsPage() {
     return supabase.storage.from('tournament-assets').getPublicUrl(path).data.publicUrl;
   }
 
+  async function handleQuickSaveAuctionDate() {
+    setMsg('');
+    setError('');
+    const isoDate = istDateTimeLocalToIso(form.auction_date_ist);
+    if (!isoDate) {
+      setError('Please select a valid Auction Date & Time in IST.');
+      return;
+    }
+
+    setSavingDate(true);
+    try {
+      const { error: upErr } = await supabase
+        .from('tournament_settings')
+        .update({
+          auction_date: isoDate,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+      if (upErr) throw upErr;
+      await refreshTournamentData();
+      setMsg(`Auction Date & Time updated to ${formatDateTime(isoDate)}.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingDate(false);
+    }
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setSaving(true);
     setMsg('');
     setError('');
     try {
+      const minSquad = Number(form.min_squad_size) || 11;
+      const maxSquad = Number(form.max_squad_size) || 15;
+      const minBasePrice =
+        form.default_base_price === '' || form.default_base_price === null
+          ? 2000
+          : Number(form.default_base_price);
+
+      if (minSquad < 1) throw new Error('Minimum Squad Size must be at least 1.');
+      if (maxSquad < minSquad) {
+        throw new Error('Maximum Squad Size must be greater than or equal to Minimum Squad Size.');
+      }
+      if (minBasePrice < 0) throw new Error('Minimum Base Price cannot be negative.');
+
+      const isoDate = istDateTimeLocalToIso(form.auction_date_ist) || settings.auction_date;
+
       let qrUrl = form.qr_code_url;
       let logoUrl = form.logo_url;
       if (qrFile) qrUrl = await uploadAsset(qrFile, 'qr-codes');
@@ -49,11 +111,13 @@ export default function AdminSettingsPage() {
           registration_open: Boolean(form.registration_open),
           upi_id: form.upi_id,
           qr_code_url: qrUrl,
-          auction_date: form.auction_date,
+          auction_date: isoDate,
           auction_venue: form.auction_venue,
           initial_team_budget: Number(form.initial_team_budget),
-          default_base_price: Number(form.default_base_price),
+          default_base_price: minBasePrice,
           default_bid_increment: Number(form.default_bid_increment),
+          min_squad_size: minSquad,
+          max_squad_size: maxSquad,
           contact_email: form.contact_email,
           contact_phone: form.contact_phone,
           contact_address: form.contact_address,
@@ -63,10 +127,21 @@ export default function AdminSettingsPage() {
         .eq('id', 1);
 
       if (upErr) throw upErr;
+
+      // Sync squad & base price rules to active auction rows so backend RPC & live views match
+      await supabase
+        .from('auctions')
+        .update({
+          min_squad_size: minSquad,
+          max_squad_size: maxSquad,
+          default_base_price: minBasePrice,
+        })
+        .neq('status', 'completed');
+
       setQrFile(null);
       setLogoFile(null);
       await refreshTournamentData();
-      setMsg('Website & Payment settings saved successfully.');
+      setMsg('Website, Auction Schedule & Squad Rules saved successfully.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -77,19 +152,131 @@ export default function AdminSettingsPage() {
   return (
     <AdminLayout
       title="Website & Payment Settings"
-      subtitle="Configure tournament branding, official UPI ID, payment QR code, and registration status"
+      subtitle="Configure tournament branding, auction date & time (IST), squad limits, and payment QR/UPI"
     >
       <form onSubmit={handleSubmit} className="max-w-4xl space-y-6">
         {error && (
           <div className="p-4 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-sm flex items-center gap-2">
-            <AlertCircle className="h-4 w-4" /> {error}
+            <AlertCircle className="h-4 w-4 shrink-0" /> {error}
           </div>
         )}
         {msg && (
           <div className="p-4 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/30 text-[#22C55E] text-sm flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4" /> {msg}
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> {msg}
           </div>
         )}
+
+        {/* Auction Date & Time (IST) */}
+        <div className="rounded-2xl bg-[#111827] border border-[#D4AF37]/40 p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="font-heading text-xl font-bold text-white flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-[#D4AF37]" />
+                Auction Date & Time
+              </h3>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Stored in UTC and parsed/displayed in Asia/Kolkata (IST). Updates Home, Registration
+                & Projector Screen immediately.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/30 text-[11px] font-mono text-[#F3D778] self-start">
+              Asia/Kolkata (IST)
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+            <div className="flex-1">
+              <label
+                htmlFor="auction-date-time"
+                className="block text-xs uppercase tracking-wider text-gray-400 mb-1.5"
+              >
+                Auction Date & Time
+              </label>
+              <input
+                id="auction-date-time"
+                type="datetime-local"
+                value={form.auction_date_ist || ''}
+                onChange={(e) => setForm({ ...form, auction_date_ist: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080B14] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-white font-mono"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={savingDate}
+              onClick={handleQuickSaveAuctionDate}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#D4AF37] text-[#080B14] font-heading font-bold text-sm uppercase tracking-wider hover:brightness-110 disabled:opacity-60 transition shrink-0"
+            >
+              <Save className="h-4 w-4" />
+              {savingDate ? 'Saving...' : 'Save Auction Date'}
+            </button>
+          </div>
+
+          <div className="text-xs text-gray-300 bg-[#080B14] border border-white/10 rounded-xl px-4 py-2.5 flex items-center justify-between flex-wrap gap-2">
+            <span className="text-gray-400">Currently Live Across Site:</span>
+            <span className="font-semibold text-[#F3D778]">
+              {formatDateTime(istDateTimeLocalToIso(form.auction_date_ist) || settings.auction_date)}
+            </span>
+          </div>
+        </div>
+
+        {/* Squad Size & Max Bid Rules */}
+        <div className="rounded-2xl bg-[#111827] border border-[#D4AF37]/30 p-6 space-y-4">
+          <div>
+            <h3 className="font-heading text-xl font-bold text-white flex items-center gap-2">
+              <Users className="h-5 w-5 text-[#D4AF37]" />
+              Squad Limits & Max Bid Rules
+            </h3>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Used to compute each team&apos;s real-time Max Bid: Remaining Purse − (max(0, Remaining
+              Mandatory Slots − 1) × Minimum Player Base Price).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">
+                Minimum Squad Size (Default: 11)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                required
+                value={form.min_squad_size}
+                onChange={(e) => setForm({ ...form, min_squad_size: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080B14] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">
+                Maximum Squad Size (Default: 15)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={40}
+                required
+                value={form.max_squad_size}
+                onChange={(e) => setForm({ ...form, max_squad_size: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080B14] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">
+                Minimum Base Price (₹) (Default: ₹2,000)
+              </label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={form.default_base_price}
+                onChange={(e) => setForm({ ...form, default_base_price: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080B14] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-white"
+              />
+            </div>
+          </div>
+        </div>
 
         {/* Payment QR & UPI */}
         <div className="rounded-2xl bg-[#111827] border border-[#D4AF37]/30 p-6 space-y-4">

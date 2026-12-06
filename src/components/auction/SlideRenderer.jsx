@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Trophy, Clock, Shield, Crown, User, MapPin, Sparkles, Gavel, Ban } from 'lucide-react';
-import { calculateAge, formatDateTime, formatINR } from '../../lib/formatters';
+import CountdownTimer from '../common/CountdownTimer';
+import { calculateAge, calculateTeamBidMetrics, formatDateTime, formatINR } from '../../lib/formatters';
 
 export default function SlideRenderer({
   slideNumber = 1,
@@ -23,6 +24,33 @@ export default function SlideRenderer({
   const selectedTeamSquad = selectedTeam
     ? teamSquads.filter((s) => s.team_id === selectedTeam.id)
     : [];
+
+  const minSquadSize =
+    Number(settings?.min_squad_size) > 0
+      ? Number(settings.min_squad_size)
+      : Number(auction?.min_squad_size) || 11;
+  const maxSquadSize =
+    Number(settings?.max_squad_size) > 0
+      ? Number(settings.max_squad_size)
+      : Number(auction?.max_squad_size) || 15;
+  const minBasePrice =
+    Number(settings?.default_base_price) > 0
+      ? Number(settings.default_base_price)
+      : Number(auction?.default_base_price) || 2000;
+
+  const getTeamMetrics = (team) => {
+    if (!team) return null;
+    const count = teamSquads.filter((s) => s.team_id === team.id).length;
+    return calculateTeamBidMetrics({
+      remainingPurse: team.remaining_purse,
+      squadCount: count,
+      minSquadSize,
+      maxSquadSize,
+      minBasePrice,
+    });
+  };
+
+  const selectedTeamMetrics = getTeamMetrics(selectedTeam);
 
   const soldList = auctionPlayers.filter((a) => a.status === 'sold');
   const unsoldList = auctionPlayers.filter((a) => a.status === 'unsold');
@@ -116,6 +144,9 @@ export default function SlideRenderer({
                 <span>{formatDateTime(settings.auction_date)}</span>
                 <span className="text-[#D4AF37]">•</span>
                 <span>{settings.auction_venue}</span>
+              </div>
+              <div className="flex justify-center pt-2">
+                <CountdownTimer targetDate={settings.auction_date} compact />
               </div>
             </motion.div>
           )}
@@ -219,13 +250,37 @@ export default function SlideRenderer({
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[#080B14] border border-[#22C55E]/40 p-4 flex items-center justify-between">
-                      <span className="text-sm uppercase tracking-wider text-gray-300">
-                        Total Auction Budget
-                      </span>
-                      <span className="font-display text-4xl font-bold text-[#22C55E]">
-                        {formatINR(selectedTeam.initial_budget)}
-                      </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="rounded-2xl bg-[#080B14] border border-[#22C55E]/40 p-3.5">
+                        <span className="text-[11px] uppercase tracking-wider text-gray-400 block">
+                          Remaining Purse
+                        </span>
+                        <span className="font-display text-3xl font-bold text-[#22C55E]">
+                          {formatINR(selectedTeam.remaining_purse, true)}
+                        </span>
+                      </div>
+                      <div className="rounded-2xl bg-[#080B14] border border-[#D4AF37]/40 p-3.5">
+                        <span className="text-[11px] uppercase tracking-wider text-gray-400 block">
+                          Max Bid Limit
+                        </span>
+                        <span
+                          className={`font-display text-3xl font-bold ${
+                            selectedTeamMetrics?.isSquadFull ? 'text-red-400' : 'text-[#F3D778]'
+                          }`}
+                        >
+                          {formatINR(selectedTeamMetrics?.maxBid || 0, true)}
+                        </span>
+                      </div>
+                      <div className="rounded-2xl bg-[#080B14] border border-white/15 p-3.5">
+                        <span className="text-[11px] uppercase tracking-wider text-gray-400 block">
+                          Slots Left
+                        </span>
+                        <span className="font-display text-3xl font-bold text-white">
+                          {selectedTeamMetrics?.isSquadFull
+                            ? 'Squad Full'
+                            : `${selectedTeamMetrics?.slotsLeft ?? 0} (${selectedTeamSquad.length}/${maxSquadSize})`}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -380,19 +435,38 @@ export default function SlideRenderer({
                     {teams.slice(0, 6).map((t) => {
                       const isLeading = highestTeam?.id === t.id;
                       const recentlyBid = bids.some((b) => b.team_id === t.id);
+                      const m = getTeamMetrics(t);
                       return (
                         <div
                           key={t.id}
                           className={`rounded-xl px-3 py-2 border text-xs transition ${
                             isLeading
                               ? 'bg-[#22C55E]/20 border-[#22C55E] text-white'
+                              : m?.isSquadFull
+                              ? 'bg-[#111827]/70 border-red-500/35 text-gray-400'
                               : recentlyBid
                               ? 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-white'
                               : 'bg-[#111827]/80 border-white/10 text-gray-400'
                           }`}
                         >
-                          <div className="font-bold truncate">{t.short_name} • {t.name}</div>
-                          <div className="text-[11px] text-[#22C55E]">{formatINR(t.remaining_purse, true)}</div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-bold truncate text-white">{t.short_name}</span>
+                            {m?.isSquadFull ? (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-500/20 text-red-300">
+                                Full
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-gray-400">
+                                {m?.slotsLeft} left
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#22C55E] font-semibold">
+                            Purse: {formatINR(t.remaining_purse, true)}
+                          </div>
+                          <div className="text-[11px] text-[#F3D778]">
+                            Max Bid: {formatINR(m?.maxBid || 0, true)}
+                          </div>
                         </div>
                       );
                     })}
@@ -505,17 +579,32 @@ export default function SlideRenderer({
                       )}
                       <div>
                         <h2 className="font-display text-3xl font-bold uppercase text-white leading-none">
-                          {selectedTeam.name} — Squad ({selectedTeamSquad.length})
+                          {selectedTeam.name} — Squad ({selectedTeamSquad.length}/{maxSquadSize})
                         </h2>
                         <span className="text-xs text-gray-400">
-                          Spent: {formatINR(Number(selectedTeam.initial_budget) - Number(selectedTeam.remaining_purse), true)}
+                          Spent: {formatINR(Number(selectedTeam.initial_budget) - Number(selectedTeam.remaining_purse), true)} •{' '}
+                          {selectedTeamMetrics?.isSquadFull
+                            ? 'Squad Full'
+                            : `Slots Left: ${selectedTeamMetrics?.slotsLeft}`}
                         </span>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <div className="text-[11px] uppercase text-gray-400">Remaining Purse</div>
-                      <div className="font-display text-3xl font-bold text-[#22C55E]">
-                        {formatINR(selectedTeam.remaining_purse, true)}
+                    <div className="flex items-center gap-6 text-right">
+                      <div>
+                        <div className="text-[11px] uppercase text-gray-400">Max Bid</div>
+                        <div
+                          className={`font-display text-2xl font-bold ${
+                            selectedTeamMetrics?.isSquadFull ? 'text-red-400' : 'text-[#F3D778]'
+                          }`}
+                        >
+                          {formatINR(selectedTeamMetrics?.maxBid || 0, true)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] uppercase text-gray-400">Remaining Purse</div>
+                        <div className="font-display text-3xl font-bold text-[#22C55E]">
+                          {formatINR(selectedTeam.remaining_purse, true)}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -573,6 +662,7 @@ export default function SlideRenderer({
                     Number(t.initial_budget) > 0
                       ? Math.min(100, Math.round((spent / Number(t.initial_budget)) * 100))
                       : 0;
+                  const m = getTeamMetrics(t);
                   return (
                     <div
                       key={t.id}
@@ -584,7 +674,9 @@ export default function SlideRenderer({
                     >
                       <div className="flex justify-between items-center mb-2">
                         <span className="font-heading font-bold text-white">{t.name}</span>
-                        <span className="text-xs font-mono text-[#F3D778]">{spentPct}% Used</span>
+                        <span className="text-xs font-mono text-[#F3D778]">
+                          {m?.isSquadFull ? 'Squad Full' : `${m?.slotsLeft} Slots Left`} • {spentPct}% Used
+                        </span>
                       </div>
                       <div className="h-3 rounded-full bg-[#080B14] overflow-hidden border border-white/10">
                         <div
@@ -593,9 +685,9 @@ export default function SlideRenderer({
                         />
                       </div>
                       <div className="flex justify-between text-[11px] text-gray-400 mt-2">
-                        <span>Init: {formatINR(t.initial_budget, true)}</span>
-                        <span>Spent: {formatINR(spent, true)}</span>
-                        <span className="text-[#22C55E] font-bold">Left: {formatINR(t.remaining_purse, true)}</span>
+                        <span>Purse: <strong className="text-[#22C55E]">{formatINR(t.remaining_purse, true)}</strong></span>
+                        <span>Max Bid: <strong className={m?.isSquadFull ? 'text-red-400' : 'text-[#F3D778]'}>{formatINR(m?.maxBid || 0, true)}</strong></span>
+                        <span>Squad: {m?.squadCount}/{maxSquadSize}</span>
                       </div>
                     </div>
                   );
